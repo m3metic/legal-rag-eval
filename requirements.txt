@@ -1,0 +1,6 @@
+# Demo app dependencies (used by Streamlit Community Cloud).
+# For the evaluation framework itself:  pip install -e .
+streamlit>=1.40
+numpy>=1.24
+pyyaml>=6.0
+rank-bm25>=0.2.2

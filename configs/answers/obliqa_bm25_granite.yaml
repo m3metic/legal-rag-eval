@@ -1,0 +1,11 @@
+# The same questions, retrieval and instructions as obliqa_bm25.yaml, answered by
+# IBM Granite 4.2 (3B) running locally through Ollama: free, no API key for the writer.
+#   ollama pull granite4.2:3b
+name: obliqa_answers_bm25_granite4.2-3b
+retrieval: configs/obliqa/bm25_passage.yaml
+k: 5
+sample: 100
+seed: 0
+generator: ollama:granite4.2:3b
+grader: openai:gpt-6.1-sol
+max_tokens: 800
