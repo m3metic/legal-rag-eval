@@ -4,6 +4,10 @@ Models are named "<provider>:<model id>", for example "anthropic:claude-haiku-5-
 or "openai:gpt-6.1-sol", so an experiment config can switch provider by changing
 one string. API keys come from ANTHROPIC_API_KEY and OPENAI_API_KEY.
 
+"ollama:<model>", for example "ollama:granite4.2:3b" (IBM Granite), runs an open
+model on an Ollama server: free, no key. The server address comes from OLLAMA_HOST
+(default http://localhost:11434).
+
 Every response is cached under .cache/llm, keyed by model, system prompt and
 prompt. Rerunning an experiment (to recompute metrics, or after a crash) costs
 nothing for calls already made, and results stay reproducible.
@@ -16,11 +20,35 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_CACHE = Path(".cache/llm")
+
+# Ollama's default context window can be smaller than a prompt with several passages,
+# and it cuts long prompts without an error, so the size is always set explicitly.
+OLLAMA_CONTEXT = 8192
+
+
+def ollama_url(path: str) -> str:
+    host = os.environ.get("OLLAMA_HOST") or "http://localhost:11434"
+    if "://" not in host:
+        host = f"http://{host}"
+    return host.rstrip("/") + path
+
+
+def ollama_models(timeout: float = 1.0) -> list[str]:
+    """Names of the models on the Ollama server, or [] if none can be reached."""
+    try:
+        with urllib.request.urlopen(ollama_url("/api/tags"), timeout=timeout) as r:
+            return [m["name"] for m in json.loads(r.read())["models"]]
+    except (OSError, ValueError, KeyError):
+        return []
 
 
 @dataclass
@@ -46,13 +74,15 @@ class LLM:
         if ":" not in self.spec:
             raise ValueError(f"Model must be '<provider>:<model id>', got {self.spec!r}")
         self.provider, self.model = self.spec.split(":", 1)
-        if self.provider not in ("anthropic", "openai", "fake"):
-            raise ValueError(f"Unknown provider {self.provider!r}; use anthropic, openai or fake")
+        if self.provider not in ("anthropic", "openai", "ollama", "fake"):
+            raise ValueError(f"Unknown provider {self.provider!r}; use anthropic, openai, ollama or fake")
         self._client = None
 
     @property
     def family(self) -> str:
         """Model family, used to warn when the grader shares the writer's family."""
+        if self.provider == "ollama":  # one server hosts many families: "granite4.2:3b" -> "granite"
+            return re.match(r"[a-z-]*", self.model.split("/")[-1].lower()).group() or self.model
         return self.provider
 
     def complete(self, system: str, prompt: str) -> str:
@@ -76,6 +106,9 @@ class LLM:
             if self.responder is None:
                 raise ValueError("A fake model needs a responder function")
             return self.responder(system, prompt), 0, 0
+
+        if self.provider == "ollama":
+            return self._call_ollama(system, prompt)
 
         if self.provider == "anthropic":
             if self._client is None:
@@ -103,3 +136,27 @@ class LLM:
             max_output_tokens=self.max_tokens,
         )
         return r.output_text, r.usage.input_tokens, r.usage.output_tokens
+
+    def _call_ollama(self, system: str, prompt: str) -> tuple[str, int, int]:
+        body = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            "stream": False,
+            "think": False,
+            "options": {
+                "temperature": 0,
+                "seed": 0,
+                "num_ctx": OLLAMA_CONTEXT,
+                "num_predict": self.max_tokens,
+            },
+        }
+        request = urllib.request.Request(
+            ollama_url("/api/chat"), json.dumps(body).encode(), {"Content-Type": "application/json"}
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=900) as r:
+                out = json.loads(r.read())
+        except urllib.error.HTTPError as exc:  # e.g. the model has not been pulled
+            raise RuntimeError(f"Ollama error: {exc.read().decode(errors='replace')}") from exc
+        n_in, n_out = out.get("prompt_eval_count", 0), out.get("eval_count", 0)
+        return out["message"]["content"], n_in, n_out

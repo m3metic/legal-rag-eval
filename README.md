@@ -78,6 +78,21 @@ The writer (Claude Haiku) and the grader (an OpenAI model) come from different p
 
 Because this calls paid APIs, it runs weekly and on demand in GitHub Actions ([`answers.yml`](.github/workflows/answers.yml)), not on every push. It needs the `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` repository secrets. Without the grader's key, it still reports the citation scores.
 
+### IBM Granite as the writer
+
+The writer can also be an open model running on your own machine, at no cost and with no API key. [`obliqa_bm25_granite.yaml`](configs/answers/obliqa_bm25_granite.yaml) uses IBM's Granite 4.2 (3B parameters, 2.2 GB, Apache 2.0) through [Ollama](https://ollama.com), on the same 100 questions, passages and instructions as the hosted model, so the two can be compared directly.
+
+```bash
+ollama pull granite4.2:3b
+python -m legalrag answer configs/answers/obliqa_bm25_granite.yaml --no-grade
+```
+
+The [`granite.yml`](.github/workflows/granite.yml) workflow runs the same thing on a free GitHub runner, on demand.
+
+## Demo app
+
+`streamlit run app.py` (after `pip install -e ".[demo]"`) searches the 40 regulations and shows the passages an answer would draw on. If Ollama is running with Granite, it also writes a cited answer. Once an answer run is saved in `results/`, a second tab shows its scores and lets you read each answer next to the passages it cites and the correct ones.
+
 ## Quickstart
 
 ```bash
@@ -86,7 +101,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dense,dev]"
 bash scripts/download_data.sh                                  # both datasets, ~130 MB
 
-python -m pytest                                               # 31 tests
+python -m pytest                                               # 38 tests
 python -m legalrag run configs/obliqa/bm25_passage.yaml        # one experiment
 python -m legalrag compare results/obliqa_*                    # markdown results table
 python -m legalrag inspect results/maud_hybrid_section300 \
@@ -103,7 +118,8 @@ Models: `BAAI/bge-small-en-v1.5` (embeddings) and `BAAI/bge-reranker-base` (rera
 
 ```
 .github/workflows/    ci.yml: lint, tests and the evaluation gate on every push and pull request;
-                      answers.yml: weekly answer-quality run
+                      answers.yml: weekly answer-quality run; granite.yml: the same with IBM Granite
+app.py                demo: search the regulations, get cited answers, browse evaluated ones
 configs/              one YAML file per experiment; maud_queries.yaml holds the MAUD search queries;
                       gate.yaml holds the baseline scores the CI gate enforces;
                       answers/ holds answer-generation configs
@@ -118,7 +134,7 @@ src/legalrag/
   experiment.py       run a config, save results, compare runs
   inspect_failures.py side-by-side view of failed queries
   gate.py             evaluation gate: rerun experiments, compare with baseline, pass or fail
-  llm.py              one interface over Anthropic and OpenAI models, with a response cache
+  llm.py              one interface over Anthropic, OpenAI and Ollama (Granite) models, with a response cache
   answering.py        cited answers, citation scores and grading
 tests/                metrics, chunk offsets, ground-truth location, retrievers, gate logic,
                       answering (with stand-in models, no API calls)

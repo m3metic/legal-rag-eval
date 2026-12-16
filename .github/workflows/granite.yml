@@ -1,0 +1,80 @@
+# Answer quality with IBM Granite as the writer, running on the GitHub runner itself.
+# Free: no API key is needed. On demand only (Actions tab -> "Granite answers" -> Run workflow).
+# If OPENAI_API_KEY is set, answers are also graded; otherwise only the citation scores
+# are reported, which need no model. The runner has no GPU, so start with a small sample.
+
+name: Granite answers
+
+on:
+  workflow_dispatch:
+    inputs:
+      sample:
+        description: "Number of questions"
+        default: "10"
+
+permissions:
+  contents: read
+
+jobs:
+  granite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      CONFIG: configs/answers/obliqa_bm25_granite.yaml
+      MODEL: granite4.2:3b
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    services:
+      ollama:
+        image: ollama/ollama:latest
+        ports: ["11434:11434"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[llm]"
+
+      - name: Restore datasets
+        uses: actions/cache@v4
+        with:
+          path: data/raw
+          key: datasets-${{ hashFiles('scripts/download_data.sh') }}
+      - name: Download datasets (skipped when cached)
+        run: bash scripts/download_data.sh
+
+      - name: Download Granite
+        run: |
+          curl -sSf --retry 10 --retry-delay 3 --retry-all-errors http://localhost:11434/api/version
+          curl -sSf http://localhost:11434/api/pull -d "{\"model\": \"$MODEL\", \"stream\": false}"
+
+      - name: Restore model response cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/llm
+          key: granite-${{ github.run_id }}
+          restore-keys: granite-
+
+      - name: Generate and score answers
+        env:
+          SAMPLE: ${{ inputs.sample }}
+        run: |
+          args=("$CONFIG" --sample "$SAMPLE")
+          if [ -z "$OPENAI_API_KEY" ]; then args+=(--no-grade); fi
+          python -m legalrag answer "${args[@]}"
+
+      - name: Save model response cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/llm
+          key: granite-${{ github.run_id }}
+
+      - name: Keep answers and scores
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: granite-answers
+          path: results/obliqa_answers_*
+          if-no-files-found: ignore
+          retention-days: 90

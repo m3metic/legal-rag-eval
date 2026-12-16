@@ -117,6 +117,13 @@ def citation_scores(item: EvalItem, context: list[Chunk], cited: list[int], abst
     }
 
 
+def write_answer(writer: LLM, question: str, context: list[Chunk]) -> tuple[str, list[int], bool]:
+    """The writer's answer, the passage numbers it cites, and whether it declined to answer."""
+    answer = writer.complete(WRITER_SYSTEM, build_prompt(question, context)).strip()
+    abstained = answer.upper().startswith(ABSTAIN)
+    return answer, [] if abstained else parse_citations(answer), abstained
+
+
 # -- grading --------------------------------------------------------------------
 def parse_grade(text: str) -> dict | None:
     """The grader's JSON, tolerating code fences or text around it. None if unreadable."""
@@ -257,9 +264,7 @@ def run_answers(
     t0 = time.perf_counter()
     for item in items:
         context = [c for c, _ in retriever.search(item.query, k, item.doc_filter)]
-        answer = writer.complete(WRITER_SYSTEM, build_prompt(item.query, context)).strip()
-        abstained = answer.upper().startswith(ABSTAIN)
-        cited = [] if abstained else parse_citations(answer)
+        answer, cited, abstained = write_answer(writer, item.query, context)
         row = citation_scores(item, context, cited, abstained)
 
         grade_json = None
