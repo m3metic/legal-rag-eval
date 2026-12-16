@@ -89,6 +89,23 @@ python -m legalrag answer configs/answers/obliqa_bm25_granite.yaml --no-grade
 
 The [`granite.yml`](.github/workflows/granite.yml) workflow runs the same thing on a free GitHub runner, on demand.
 
+**Results** on the 100 sampled questions ([run log](https://github.com/m3metic/legal-rag-eval/actions/runs/49793399605), 16 December 2026, about 2 h 20 min on a runner with no GPU):
+
+| | Granite 4.2 (3B) | Citing all 5 passages every time |
+|---|---|---|
+| Correct passages retrieved (ceiling) | 69.8% | 69.8% |
+| Correct passages cited, of those shown | 89.0% | 100% |
+| Cited passages that are correct | 31.1% | 15.8% |
+| Answers citing a passage not shown | 0% | – |
+| Answers with no citation | 7% | – |
+| Answers declining for lack of evidence | 1% | – |
+
+- **It rarely misses a correct passage it is shown, and never invented a citation.**
+- **It cites too much.** Precision is about twice that of citing everything, but citing only the top search result would be right 56% of the time.
+- **It rarely declines.** For 23 of the 100 questions none of the five passages is labelled correct, yet it declined only once overall. That is the main thing to fix before relying on it.
+
+These are citation scores only. The answers have not been graded for faithfulness or completeness, and with 100 questions each figure is approximate.
+
 ## Demo app
 
 `streamlit run app.py` (after `pip install -e ".[demo]"`) searches the 40 regulations and shows the passages an answer would draw on. If Ollama is running with Granite, it also writes a cited answer. Once an answer run is saved in `results/`, a second tab shows its scores and lets you read each answer next to the passages it cites and the correct ones.
